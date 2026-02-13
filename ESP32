@@ -1,0 +1,141 @@
+#define BLYNK_PRINT Serial
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <Servo.h>
+#include "DHT.h"
+
+// -------- BLYNK DETAILS --------
+char auth[] = "YourAuthToken";
+char ssid[] = "YourWiFiName";
+char pass[] = "YourWiFiPassword";
+
+// -------- DHT --------
+#define DHTPIN 15
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
+
+// -------- SERVO --------
+Servo roofServo;
+
+// -------- SENSORS --------
+#define RAIN_PIN 32
+#define SOIL_DRY 34
+#define SOIL_MIX 39
+#define WATER_LEVEL 33
+
+// -------- ACTUATORS --------
+#define IN1 14
+#define IN2 27
+#define ENA 26
+
+#define SPRINKLER 25
+#define EXHAUST 4
+#define PUMP 2
+
+bool exhaustState = false;
+
+// -------- TIMING --------
+#define FORWARD_TIME_1 8000
+#define MID_STOP_TIME  3000
+#define FORWARD_TIME_2 8000
+#define BACK_TIME      16000
+
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(RAIN_PIN, INPUT);
+  pinMode(SOIL_DRY, INPUT);
+  pinMode(SOIL_MIX, INPUT);
+  pinMode(WATER_LEVEL, INPUT);
+
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(ENA, OUTPUT);
+
+  pinMode(SPRINKLER, OUTPUT);
+  pinMode(EXHAUST, OUTPUT);
+  pinMode(PUMP, OUTPUT);
+
+  digitalWrite(ENA, HIGH);
+  digitalWrite(SPRINKLER, LOW);
+  digitalWrite(EXHAUST, LOW);
+  digitalWrite(PUMP, LOW);
+
+  roofServo.attach(13);
+  roofServo.write(90);
+
+  dht.begin();
+  Blynk.begin(auth, ssid, pass);
+}
+
+void loop() {
+  Blynk.run();
+
+  int rain = digitalRead(RAIN_PIN);
+  int soilDry = analogRead(SOIL_DRY);
+  int soilMix = analogRead(SOIL_MIX);
+  int waterLevel = digitalRead(WATER_LEVEL);
+  float temp = dht.readTemperature();
+
+  // -------- BLYNK DISPLAY --------
+  Blynk.virtualWrite(V0, temp);
+  Blynk.virtualWrite(V2, rain == LOW);
+  Blynk.virtualWrite(V3, waterLevel);
+
+  // -------- ROOF CONTROL --------
+  if (rain == LOW) {
+    roofServo.write(0);
+    Blynk.virtualWrite(V5, 1);
+  } else {
+    roofServo.write(90);
+    Blynk.virtualWrite(V5, 0);
+  }
+
+  // -------- EXHAUST --------
+  if (temp >= 35) exhaustState = true;
+  if (temp <= 25) exhaustState = false;
+  digitalWrite(EXHAUST, exhaustState);
+  Blynk.virtualWrite(V4, exhaustState);
+
+  // -------- SOIL STATUS --------
+  bool soilDryCondition = (soilDry > 2500 || soilMix > 2500);
+
+  String soilStatus = soilDryCondition ? "DRY" : "WET";
+  Blynk.virtualWrite(V1, soilStatus);
+
+  // -------- WATER PUMP (NEW) --------
+  if (soilDryCondition && waterLevel == HIGH) {
+    digitalWrite(PUMP, HIGH);
+  } else {
+    digitalWrite(PUMP, LOW);
+  }
+
+  // -------- SPRINKLER + MOTOR --------
+  if (soilDryCondition && waterLevel == HIGH) {
+
+    digitalWrite(SPRINKLER, HIGH);
+
+    digitalWrite(IN1, HIGH);
+    digitalWrite(IN2, LOW);
+    delay(FORWARD_TIME_1);
+
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, LOW);
+    delay(MID_STOP_TIME);
+
+    digitalWrite(IN1, HIGH);
+    digitalWrite(IN2, LOW);
+    delay(FORWARD_TIME_2);
+
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, HIGH);
+    delay(BACK_TIME);
+
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, LOW);
+    digitalWrite(SPRINKLER, LOW);
+  }
+
+  delay(2000);
+}
